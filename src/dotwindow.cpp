@@ -727,10 +727,30 @@ void DotWindow::collapse()
         return;
     m_expanded = false;
     stopIdle();
+    m_debounce.stop();
+    // 正在路上的请求直接作废，免得收起后结果又冒出来。
+    m_pendingId = 0;
+    m_inflightText.clear();
+    m_lastTranslated.clear();
+
     m_lastTarget = QRect();
     m_content->setVisible(false);
     animateGeometry(QRect(clampOrigin(m_dotPos, QSize(kDotSize, kDotSize)), QSize(kDotSize, kDotSize)));
     savePosition();
+
+    // 收起动画结束后清空输入和译文，下次展开是干净的空白面板。
+    QTimer::singleShot(200, this, [this] {
+        if (m_expanded)
+            return; // 这期间又展开了，保留内容
+        m_input->clear();
+        m_outputVisible = false;
+        m_output->clear();
+        m_output->setVisible(false);
+        m_divider->setVisible(false);
+        m_copyButton->setVisible(false);
+        updateDirection(QString());
+        m_lastTarget = QRect();
+    });
 }
 
 void DotWindow::toggleExpanded()
