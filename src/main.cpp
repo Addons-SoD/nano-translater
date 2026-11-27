@@ -1,4 +1,6 @@
-﻿#include "dotwindow.h"
+#include "appicon.h"
+#include "dotwindow.h"
+#include "version.h"
 
 #include <QApplication>
 #include <QFont>
@@ -14,6 +16,8 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("NanoTranslator"));
     app.setApplicationDisplayName(QStringLiteral("NanoTranslator"));
+    app.setApplicationVersion(QString::fromLatin1(NANO_TRANSLATOR_VERSION));
+    app.setWindowIcon(nanoAppIcon());
 
     QFont font = app.font();
     font.setFamilies({QStringLiteral("Microsoft YaHei UI"),
@@ -26,6 +30,8 @@ int main(int argc, char *argv[])
 
     if (app.arguments().contains(QStringLiteral("--settings")))
         QTimer::singleShot(300, &window, &DotWindow::openSettings);
+    else if (app.arguments().contains(QStringLiteral("--about")))
+        QTimer::singleShot(300, &window, &DotWindow::showAbout);
 
     return app.exec();
 }

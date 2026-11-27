@@ -82,6 +82,9 @@ public:
     // 打开 API Key 设置对话框（右键菜单与 --settings 命令行都会用）。
     void openSettings();
 
+    // 打开「关于」窗口（右键菜单与 --about 命令行都会用）。
+    void showAbout();
+
     enum class OutputKind { Normal, Busy, Error };
 
 protected:
@@ -122,6 +125,7 @@ private:
     void touchIdle();
     void restartIdle();
     void stopIdle();
+    int idleTimeoutMs() const;
 
     bool roundShape() const;
     int panelWidth() const;

@@ -1,8 +1,20 @@
 cmake_minimum_required(VERSION 3.21)
-project(NanoTranslator VERSION 1.0.0 LANGUAGES CXX)
+
+# 版本号唯一来源：项目根目录的 VERSION 文件。
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" NANO_TRANSLATOR_VERSION LIMIT_COUNT 1)
+string(STRIP "${NANO_TRANSLATOR_VERSION}" NANO_TRANSLATOR_VERSION)
+if(NOT NANO_TRANSLATOR_VERSION)
+    set(NANO_TRANSLATOR_VERSION "0.0.0")
+endif()
+
+project(NanoTranslator VERSION ${NANO_TRANSLATOR_VERSION} LANGUAGES CXX)
+message(STATUS "NanoTranslator: 版本 ${NANO_TRANSLATOR_VERSION}")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# 生成 version.h（NANO_TRANSLATOR_VERSION 宏）
+configure_file(src/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/version.h" @ONLY)
 
 if(MSVC)
     # 源码里有中文字符串，MSVC 需要显式声明 UTF-8。
@@ -30,6 +42,9 @@ qt_standard_project_setup()
 
 set(APP_SOURCES
     src/main.cpp
+    src/version.h.in
+    src/appicon.cpp
+    src/appicon.h
     src/appconfig.cpp
     src/appconfig.h
     src/translator.cpp
@@ -38,11 +53,13 @@ set(APP_SOURCES
     src/dotwindow.h
     src/settingsdialog.cpp
     src/settingsdialog.h
+    src/aboutdialog.cpp
+    src/aboutdialog.h
 )
 
 qt_add_executable(NanoTranslator WIN32 ${APP_SOURCES})
 
-target_include_directories(NanoTranslator PRIVATE src)
+target_include_directories(NanoTranslator PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(NanoTranslator PRIVATE Qt6::Widgets Qt6::Network)
 
 set_target_properties(NanoTranslator PROPERTIES

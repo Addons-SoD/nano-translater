@@ -1,7 +1,10 @@
 #include "dotwindow.h"
 
+#include "aboutdialog.h"
+#include "appicon.h"
 #include "settingsdialog.h"
 #include "translator.h"
+#include "version.h"
 
 #include <QAbstractAnimation>
 #include <QApplication>
@@ -44,7 +47,9 @@ constexpr int kMinOutputHeight = 26;
 constexpr int kMaxOutputHeight = 320;
 constexpr int kScrollBarReserve = 6; // 竖直滚动条预留宽度
 constexpr int kDividerHeight = 1;    // 输入框与译文之间的白色分隔线
-constexpr int kIdleTimeoutMs = 5000; // 展开后无操作自动收起
+constexpr int kIdleBaseMs = 5000;      // 刚展开 / 没有译文时的收起时间
+constexpr int kIdleReadMsPerChar = 160; // 每多一个字多给 160 毫秒阅读时间
+constexpr int kIdleMaxMs = 30000;       // 长译文最多停留 30 秒
 constexpr int kCopyButtonSize = 20;
 
 const char *kInputStyle = R"(
@@ -123,36 +128,6 @@ QMenu *makeMenu(QWidget *parent)
     menu->setAttribute(Qt::WA_TranslucentBackground);
     menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
     return menu;
-}
-
-// 托盘/任务栏用的圆形图标：蓝色渐变圆 + 白色「译」，与桌面浮标同一套视觉。
-QIcon makeAppIcon()
-{
-    QIcon icon;
-    const int sizes[] = {16, 24, 32, 48, 64, 128};
-    for (const int size : sizes) {
-        QPixmap pixmap(size, size);
-        pixmap.fill(Qt::transparent);
-
-        QPainter painter(&pixmap);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setRenderHint(QPainter::TextAntialiasing, true);
-
-        QLinearGradient gradient(0, 0, 0, size);
-        gradient.setColorAt(0.0, QColor(108, 182, 255));
-        gradient.setColorAt(1.0, QColor(32, 102, 232));
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(gradient);
-        painter.drawEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
-
-        painter.setFont(uiFont(qRound(size * 0.46), true));
-        painter.setPen(QColor(255, 255, 255));
-        painter.drawText(QRect(0, 0, size, size), Qt::AlignCenter, QStringLiteral("译"));
-        painter.end();
-
-        icon.addPixmap(pixmap);
-    }
-    return icon;
 }
 
 } // namespace
@@ -289,10 +264,10 @@ DotWindow::DotWindow(const AppConfig &cfg, QWidget *parent)
             requestTranslate();
     });
 
-    // 展开后 5 秒内没有任何输入/点击/滚动，就自动收成圆点。
-    // 翻译请求还在进行时不收起，等结果回来再重新计时。
+    // 展开后一段时间没有任何输入/点击/滚动，就自动收成圆点。
+    // 时长和译文长度挂钩（见 idleTimeoutMs），翻译请求还在进行时不收起。
     m_idleTimer.setSingleShot(true);
-    m_idleTimer.setInterval(kIdleTimeoutMs);
+    m_idleTimer.setInterval(kIdleBaseMs);
     connect(&m_idleTimer, &QTimer::timeout, this, [this] {
         if (!m_expanded)
             return;
@@ -330,7 +305,7 @@ void DotWindow::setupTray()
     if (m_tray || !QSystemTrayIcon::isSystemTrayAvailable())
         return;
 
-    m_tray = new QSystemTrayIcon(makeAppIcon(), this);
+    m_tray = new QSystemTrayIcon(nanoAppIcon(), this);
     m_tray->setToolTip(QStringLiteral("NanoTranslator · 魔兽聊天翻译"));
 
     auto *trayMenu = makeMenu(this);
@@ -355,6 +330,9 @@ void DotWindow::setupTray()
         raise();
         openSettings();
     });
+
+    auto *aboutAction = trayMenu->addAction(QStringLiteral("关于 NanoTranslator…"));
+    connect(aboutAction, &QAction::triggered, this, &DotWindow::showAbout);
 
     trayMenu->addSeparator();
     auto *quitAction = trayMenu->addAction(QStringLiteral("退出"));
@@ -691,19 +669,36 @@ void DotWindow::copyOutput()
 
 void DotWindow::touchIdle()
 {
-    if (m_expanded)
+    if (m_expanded) {
+        m_idleTimer.setInterval(idleTimeoutMs());
         m_idleTimer.start();
+    }
 }
 
 void DotWindow::restartIdle()
 {
-    if (m_expanded)
+    if (m_expanded) {
+        m_idleTimer.setInterval(idleTimeoutMs());
         m_idleTimer.start();
+    }
 }
 
 void DotWindow::stopIdle()
 {
     m_idleTimer.stop();
+}
+
+// 自动收起的时间随译文长度变化：基础 5 秒，每多一个字加 160ms（约每秒 6 字，
+// 比正常中文阅读速度稍慢一点），最长 30 秒，保证长译文能读完再收。
+int DotWindow::idleTimeoutMs() const
+{
+    if (!m_outputVisible)
+        return kIdleBaseMs;
+    const int length = m_output->toPlainText().trimmed().size();
+    if (length <= 0)
+        return kIdleBaseMs;
+    const int timeout = 4000 + length * kIdleReadMsPerChar;
+    return qBound(kIdleBaseMs, timeout, kIdleMaxMs);
 }
 
 void DotWindow::expand()
@@ -831,14 +826,16 @@ void DotWindow::onTranslated(int requestId, const QString &text, const QString &
         return;
     m_pendingId = 0;
     m_inflightText.clear();
-    touchIdle();
 
     if (!error.isEmpty()) {
         setOutput(error, OutputKind::Error);
+        touchIdle();
         return;
     }
     m_lastTranslated = m_input->toPlainText().trimmed();
     setOutput(text, OutputKind::Normal);
+    // setOutput 之后 m_outputVisible 才为真，这里重启计时器才会按译文长度计算停留时间。
+    touchIdle();
 }
 
 void DotWindow::openSettings()
@@ -856,6 +853,14 @@ void DotWindow::openSettings()
     m_cfg.systemPrompt = dialog.systemPrompt();
     m_cfg.save();
     flashSaved();
+    restartIdle();
+}
+
+void DotWindow::showAbout()
+{
+    stopIdle();
+    AboutDialog dialog(this);
+    dialog.exec();
     restartIdle();
 }
 
@@ -960,6 +965,9 @@ void DotWindow::contextMenuEvent(QContextMenuEvent *event)
 
     QAction *apiAction = menu->addAction(QStringLiteral("设置 API Key…"));
     connect(apiAction, &QAction::triggered, this, &DotWindow::openSettings);
+
+    QAction *aboutAction = menu->addAction(QStringLiteral("关于 NanoTranslator…"));
+    connect(aboutAction, &QAction::triggered, this, &DotWindow::showAbout);
 
     menu->addSeparator();
 
