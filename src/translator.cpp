@@ -59,6 +59,22 @@ QString tidyTranslation(QString text)
     return text;
 }
 
+// 模型偶尔会模仿提示词里示例的『输入：…输出：…』格式，把草稿和定稿一起吐出来。
+// 这里只保留最后一个『输出：』之后的内容，正常译文不受影响。
+QString stripExampleLabels(QString text)
+{
+    static const QStringList labels{QStringLiteral("输出："), QStringLiteral("输出:")};
+    for (const QString &label : labels) {
+        const int index = text.lastIndexOf(label);
+        if (index >= 0) {
+            const QString tail = text.mid(index + label.size()).trimmed();
+            if (!tail.isEmpty())
+                text = tail;
+        }
+    }
+    return text;
+}
+
 } // namespace
 
 Translator::Translator(QObject *parent)
@@ -149,9 +165,10 @@ int Translator::translate(const QString &text, const AppConfig &cfg)
             emit finished(requestId, QString(), QStringLiteral("接口返回格式异常"));
             return;
         }
-        const QString content = tidyTranslation(choices.first().toObject()
-                                                    .value(QStringLiteral("message")).toObject()
-                                                    .value(QStringLiteral("content")).toString());
+        const QString content = tidyTranslation(stripExampleLabels(
+            choices.first().toObject()
+                .value(QStringLiteral("message")).toObject()
+                .value(QStringLiteral("content")).toString()));
         if (content.isEmpty()) {
             emit finished(requestId, QString(), QStringLiteral("接口没有返回译文"));
             return;
