@@ -3,6 +3,7 @@
 #include "translator.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -40,6 +41,23 @@ QPlainTextEdit {
     selection-background-color: #2f6fed;
 }
 QPlainTextEdit:focus { border: 1px solid #4a8dff; }
+QComboBox {
+    background-color: #0e1729;
+    border: 1px solid #2b3d5c;
+    border-radius: 8px;
+    color: #eef4ff;
+    padding: 6px 9px;
+    font-size: 13px;
+}
+QComboBox:focus { border: 1px solid #4a8dff; }
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox QAbstractItemView {
+    background-color: #16233a;
+    border: 1px solid #2b3d5c;
+    color: #e8f0fe;
+    selection-background-color: #2f6fed;
+    outline: none;
+}
 QPushButton {
     background-color: #24354f;
     border: none;
@@ -118,8 +136,19 @@ SettingsDialog::SettingsDialog(const AppConfig &cfg, QWidget *parent)
 
     m_modelEdit = new QLineEdit(cfg.model, this);
     m_modelEdit->setPlaceholderText(QStringLiteral("deepseek-flash"));
-    m_modelEdit->setToolTip(QStringLiteral("默认 deepseek-flash，思考强度 high，只取最终译文"));
+    m_modelEdit->setToolTip(QStringLiteral("默认 deepseek-flash，只取最终译文"));
     form->addRow(QStringLiteral("模型"), m_modelEdit);
+
+    m_effortCombo = new QComboBox(this);
+    m_effortCombo->addItem(QStringLiteral("关闭 —— 最快，不产生思考"), QStringLiteral("disabled"));
+    m_effortCombo->addItem(QStringLiteral("低 —— 推荐（默认）"), QStringLiteral("low"));
+    m_effortCombo->addItem(QStringLiteral("高 —— 思考更久"), QStringLiteral("high"));
+    {
+        const int idx = m_effortCombo->findData(cfg.thinkingEffort);
+        m_effortCombo->setCurrentIndex(idx >= 0 ? idx : 1);
+    }
+    m_effortCombo->setToolTip(QStringLiteral("翻译属于查表改写，实测三档译文一致，低档更省时间"));
+    form->addRow(QStringLiteral("思考强度"), m_effortCombo);
 
     layout->addLayout(form);
 
@@ -193,6 +222,12 @@ QString SettingsDialog::model() const
     return text.isEmpty() ? QStringLiteral("deepseek-flash") : text;
 }
 
+QString SettingsDialog::thinkingEffort() const
+{
+    const QString effort = m_effortCombo ? m_effortCombo->currentData().toString() : QString();
+    return effort.isEmpty() ? QStringLiteral("low") : effort;
+}
+
 QString SettingsDialog::systemPrompt() const
 {
     const QString text = m_promptEdit->toPlainText().trimmed();
@@ -207,6 +242,7 @@ AppConfig SettingsDialog::formConfig() const
     cfg.apiKey = apiKey();
     cfg.baseUrl = baseUrl();
     cfg.model = model();
+    cfg.thinkingEffort = thinkingEffort();
     cfg.systemPrompt = systemPrompt();
     return cfg;
 }

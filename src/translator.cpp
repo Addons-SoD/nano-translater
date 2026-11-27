@@ -98,15 +98,23 @@ int Translator::translate(const QString &text, const AppConfig &cfg)
                                     {QStringLiteral("content"), cfg.effectiveSystemPrompt()}};
     const QJsonObject userMessage{{QStringLiteral("role"), QStringLiteral("user")},
                                   {QStringLiteral("content"), text}};
-    // deepseek-flash 默认开启思考模式、effort 为 high；这里显式声明，并且只取返回的
-    // content（最终译文），reasoning_content（思维链）不展示、不入库。
+    // 思考强度可配置：翻译属于"查表 + 改写"，实测 disabled/low/high 译文一致，
+    // 默认 low。不管哪档都只取返回的 content（最终译文），reasoning_content 不展示。
     // 注意：思考模式下 temperature 不生效，所以不传。
-    const QJsonObject payload{
+    QJsonObject payload{
         {QStringLiteral("model"), model},
         {QStringLiteral("messages"), QJsonArray{systemMessage, userMessage}},
-        {QStringLiteral("reasoning_effort"), QStringLiteral("high")},
-        {QStringLiteral("thinking"), QJsonObject{{QStringLiteral("type"), QStringLiteral("enabled")}}},
         {QStringLiteral("stream"), false}};
+    const QString effort = cfg.thinkingEffort.trimmed().toLower();
+    if (effort == QLatin1String("disabled")) {
+        payload.insert(QStringLiteral("thinking"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("disabled")}});
+    } else {
+        payload.insert(QStringLiteral("thinking"),
+                       QJsonObject{{QStringLiteral("type"), QStringLiteral("enabled")}});
+        payload.insert(QStringLiteral("reasoning_effort"),
+                       effort.isEmpty() ? QStringLiteral("low") : effort);
+    }
 
     QNetworkRequest request{QUrl(url)};
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));

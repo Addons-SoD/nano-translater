@@ -8,9 +8,10 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QComboBox;
 class Translator;
 
-// API Key / 接口地址 / 模型 / 系统提示词 的设置对话框，附带一次连通性测试。
+// API Key / 接口地址 / 模型 / 思考强度 / 系统提示词 的设置对话框，附带一次连通性测试。
 class SettingsDialog : public QDialog
 {
     Q_OBJECT
@@ -21,6 +22,8 @@ public:
     QString apiKey() const;
     QString baseUrl() const;
     QString model() const;
+    // "disabled" / "low" / "high"
+    QString thinkingEffort() const;
     // 与默认提示词一致时返回空串，表示“跟随默认值”。
     QString systemPrompt() const;
 
@@ -36,6 +39,7 @@ private:
     QLineEdit *m_keyEdit = nullptr;
     QLineEdit *m_baseEdit = nullptr;
     QLineEdit *m_modelEdit = nullptr;
+    QComboBox *m_effortCombo = nullptr;
     QPlainTextEdit *m_promptEdit = nullptr;
     QPushButton *m_testButton = nullptr;
     QLabel *m_statusLabel = nullptr;

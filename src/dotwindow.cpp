@@ -843,6 +843,7 @@ void DotWindow::openSettings()
     m_cfg.apiKey = dialog.apiKey();
     m_cfg.baseUrl = dialog.baseUrl();
     m_cfg.model = dialog.model();
+    m_cfg.thinkingEffort = dialog.thinkingEffort();
     m_cfg.systemPrompt = dialog.systemPrompt();
     m_cfg.save();
     flashSaved();

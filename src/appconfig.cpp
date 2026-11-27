@@ -125,6 +125,7 @@ AppConfig AppConfig::load()
     cfg.baseUrl = s.value(QStringLiteral("api/base_url"), cfg.baseUrl).toString();
     cfg.model = s.value(QStringLiteral("api/model"), cfg.model).toString();
     cfg.systemPrompt = s.value(QStringLiteral("api/system_prompt")).toString();
+    cfg.thinkingEffort = s.value(QStringLiteral("api/thinking_effort"), cfg.thinkingEffort).toString();
     cfg.autoTranslate = s.value(QStringLiteral("ui/auto_translate"), true).toBool();
 
     // 置顶状态需要同时记录“是否设置过”，否则首次运行会丢失默认值。
@@ -139,6 +140,11 @@ AppConfig AppConfig::load()
         cfg.baseUrl = QStringLiteral("https://api.deepseek.com");
     if (cfg.model.trimmed().isEmpty())
         cfg.model = QStringLiteral("deepseek-flash");
+    if (cfg.thinkingEffort != QLatin1String("disabled")
+        && cfg.thinkingEffort != QLatin1String("low")
+        && cfg.thinkingEffort != QLatin1String("high")) {
+        cfg.thinkingEffort = QStringLiteral("low");
+    }
     return cfg;
 }
 
@@ -149,6 +155,7 @@ void AppConfig::save() const
     s.setValue(QStringLiteral("api/base_url"), baseUrl);
     s.setValue(QStringLiteral("api/model"), model);
     s.setValue(QStringLiteral("api/system_prompt"), systemPrompt);
+    s.setValue(QStringLiteral("api/thinking_effort"), thinkingEffort);
     s.setValue(QStringLiteral("ui/pinned"), pinned);
     s.setValue(QStringLiteral("ui/auto_translate"), autoTranslate);
     s.setValue(QStringLiteral("ui/x"), dotPos.x());
