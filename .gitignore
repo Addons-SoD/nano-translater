@@ -1,0 +1,15 @@
+# 构建产物
+/build/
+/dist/
+/out/
+
+# 项目内 vendored Qt 的构建/安装树（源码本身在 imported/qt，由 submodule 提供）
+/imported/qt-build/
+/imported/qt-install/
+
+# IDE / 本地配置
+.vs/
+.vscode/
+*.user
+*.suo
+CMakeUserPresets.json

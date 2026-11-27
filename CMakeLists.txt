@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.21)
+project(NanoTranslator VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(MSVC)
+    # 源码里有中文字符串，MSVC 需要显式声明 UTF-8。
+    add_compile_options(/utf-8 /W3)
+    # 注意：官方 Qt 二进制使用动态 CRT（/MD），所以这里保持默认，不要改成 /MT，
+    # 否则 Qt6EntryPoint.lib 与静态 CRT 混用会产生 LNK4098/LNK4217。
+endif()
+
+# ---------------------------------------------------------------------------
+# Qt 依赖
+#   1. imported/qt         : qtbase 的 git submodule（源码）
+#   2. imported/qt-install : 由 scripts/build_qt.ps1 从上面源码构建出的安装树
+#   3. 其它情况            : 回退到系统 / 预编译的 Qt（CMAKE_PREFIX_PATH 指定）
+# ---------------------------------------------------------------------------
+set(NANO_TRANSLATOR_VENDOR_QT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/imported/qt")
+set(NANO_TRANSLATOR_QT_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/imported/qt-install")
+
+if(NOT Qt6_DIR AND EXISTS "${NANO_TRANSLATOR_QT_PREFIX}/lib/cmake/Qt6/Qt6Config.cmake")
+    set(Qt6_DIR "${NANO_TRANSLATOR_QT_PREFIX}/lib/cmake/Qt6")
+    message(STATUS "NanoTranslator: 使用项目内 vendored Qt -> ${NANO_TRANSLATOR_QT_PREFIX}")
+endif()
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network)
+qt_standard_project_setup()
+
+set(APP_SOURCES
+    src/main.cpp
+    src/appconfig.cpp
+    src/appconfig.h
+    src/translator.cpp
+    src/translator.h
+    src/dotwindow.cpp
+    src/dotwindow.h
+    src/settingsdialog.cpp
+    src/settingsdialog.h
+)
+
+qt_add_executable(NanoTranslator WIN32 ${APP_SOURCES})
+
+target_include_directories(NanoTranslator PRIVATE src)
+target_link_libraries(NanoTranslator PRIVATE Qt6::Widgets Qt6::Network)
+
+set_target_properties(NanoTranslator PROPERTIES
+    WIN32_EXECUTABLE TRUE
+    OUTPUT_NAME "NanoTranslator"
+)
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/app.rc")
+    target_sources(NanoTranslator PRIVATE res/app.rc)
+endif()
+
+include(GNUInstallDirs)
+install(TARGETS NanoTranslator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

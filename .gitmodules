@@ -1,0 +1,5 @@
+[submodule "imported/qt"]
+	path = imported/qt
+	url = https://github.com/qt/qtbase.git
+	branch = v6.8.0
+	shallow = true
