@@ -69,7 +69,9 @@ AboutDialog::AboutDialog(QWidget *parent)
 
     layout->addSpacing(4);
 
-    auto *tech = new QLabel(QStringLiteral("DeepSeek deepseek-flash（思考强度 high）\nQt 6 静态编译 · 单文件运行"), this);
+    auto *tech = new QLabel(QStringLiteral("DeepSeek deepseek-flash · 思考强度可配置（默认低）\n"
+                                           "Qt 6 静态编译 · 单文件运行"),
+                            this);
     tech->setObjectName(QStringLiteral("hint"));
     tech->setAlignment(Qt::AlignCenter);
     tech->setWordWrap(true);
