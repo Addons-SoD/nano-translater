@@ -9,6 +9,10 @@
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QFont>
+#include <QFrame>
+#include <QIcon>
+#include <QPixmap>
+#include <QSystemTrayIcon>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -36,8 +40,12 @@ constexpr int kHeadHeight = 18;      // 顶部方向标签行高
 constexpr int kCornerRadius = 18;
 constexpr int kMinInputHeight = 34;
 constexpr int kMaxInputHeight = 150;
+constexpr int kMinOutputHeight = 26;
 constexpr int kMaxOutputHeight = 320;
 constexpr int kScrollBarReserve = 6; // 竖直滚动条预留宽度
+constexpr int kDividerHeight = 1;    // 输入框与译文之间的白色分隔线
+constexpr int kIdleTimeoutMs = 5000; // 展开后无操作自动收起
+constexpr int kCopyButtonSize = 20;
 
 const char *kInputStyle = R"(
 QTextEdit {
@@ -117,6 +125,36 @@ QMenu *makeMenu(QWidget *parent)
     return menu;
 }
 
+// 托盘/任务栏用的圆形图标：蓝色渐变圆 + 白色「译」，与桌面浮标同一套视觉。
+QIcon makeAppIcon()
+{
+    QIcon icon;
+    const int sizes[] = {16, 24, 32, 48, 64, 128};
+    for (const int size : sizes) {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+
+        QLinearGradient gradient(0, 0, 0, size);
+        gradient.setColorAt(0.0, QColor(108, 182, 255));
+        gradient.setColorAt(1.0, QColor(32, 102, 232));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(gradient);
+        painter.drawEllipse(QRectF(0.5, 0.5, size - 1.0, size - 1.0));
+
+        painter.setFont(uiFont(qRound(size * 0.46), true));
+        painter.setPen(QColor(255, 255, 255));
+        painter.drawText(QRect(0, 0, size, size), Qt::AlignCenter, QStringLiteral("译"));
+        painter.end();
+
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
+
 } // namespace
 
 ClickLabel::ClickLabel(const QString &text, QWidget *parent)
@@ -141,6 +179,78 @@ void ClickLabel::mouseReleaseEvent(QMouseEvent *event)
         return;
     }
     QLabel::mouseReleaseEvent(event);
+}
+
+CopyButton::CopyButton(QWidget *parent)
+    : QAbstractButton(parent)
+{
+    setFixedSize(kCopyButtonSize, kCopyButtonSize);
+    setCursor(Qt::PointingHandCursor);
+    setToolTip(QStringLiteral("复制译文"));
+    setFocusPolicy(Qt::NoFocus);
+    m_resetTimer.setSingleShot(true);
+    m_resetTimer.setInterval(1200);
+    connect(&m_resetTimer, &QTimer::timeout, this, [this] {
+        m_copied = false;
+        update();
+    });
+}
+
+void CopyButton::flashCopied()
+{
+    m_copied = true;
+    m_resetTimer.start();
+    update();
+}
+
+void CopyButton::enterEvent(QEnterEvent *event)
+{
+    m_hover = true;
+    update();
+    QAbstractButton::enterEvent(event);
+}
+
+void CopyButton::leaveEvent(QEvent *event)
+{
+    m_hover = false;
+    update();
+    QAbstractButton::leaveEvent(event);
+}
+
+void CopyButton::paintEvent(QPaintEvent *){
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QRectF circle = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    QColor fill;
+    if (m_copied)
+        fill = QColor(112, 236, 178, 215);
+    else if (m_hover)
+        fill = QColor(255, 255, 255, 96);
+    else
+        fill = QColor(255, 255, 255, 38);
+
+    painter.setPen(QPen(QColor(255, 255, 255, m_copied ? 150 : 72), 1.0));
+    painter.setBrush(fill);
+    painter.drawEllipse(circle);
+
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(255, 255, 255, m_copied ? 240 : 205), 1.35,
+                        Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+
+    const qreal w = width();
+    const qreal h = height();
+    if (m_copied) {
+        QPainterPath check;
+        check.moveTo(w * 0.30, h * 0.52);
+        check.lineTo(w * 0.44, h * 0.67);
+        check.lineTo(w * 0.72, h * 0.35);
+        painter.drawPath(check);
+    } else {
+        // 两个叠起来的小圆角矩形 = 复制图标
+        painter.drawRoundedRect(QRectF(w * 0.28, h * 0.28, w * 0.30, h * 0.30), 1.4, 1.4);
+        painter.drawRoundedRect(QRectF(w * 0.40, h * 0.42, w * 0.30, h * 0.30), 1.4, 1.4);
+    }
 }
 
 void InputEdit::keyPressEvent(QKeyEvent *event)
@@ -179,6 +289,20 @@ DotWindow::DotWindow(const AppConfig &cfg, QWidget *parent)
             requestTranslate();
     });
 
+    // 展开后 5 秒内没有任何输入/点击/滚动，就自动收成圆点。
+    // 翻译请求还在进行时不收起，等结果回来再重新计时。
+    m_idleTimer.setSingleShot(true);
+    m_idleTimer.setInterval(kIdleTimeoutMs);
+    connect(&m_idleTimer, &QTimer::timeout, this, [this] {
+        if (!m_expanded)
+            return;
+        if (m_pendingId != 0) {
+            m_idleTimer.start();
+            return;
+        }
+        collapse();
+    });
+
     buildUi();
     applyPinned(m_cfg.pinned);
 
@@ -191,6 +315,68 @@ DotWindow::DotWindow(const AppConfig &cfg, QWidget *parent)
     resize(kDotSize, kDotSize);
     move(clampOrigin(m_dotPos, QSize(kDotSize, kDotSize)));
     updateMask();
+
+    setupTray();
+}
+
+DotWindow::~DotWindow()
+{
+    if (m_tray)
+        m_tray->hide();
+}
+
+void DotWindow::setupTray()
+{
+    if (m_tray || !QSystemTrayIcon::isSystemTrayAvailable())
+        return;
+
+    m_tray = new QSystemTrayIcon(makeAppIcon(), this);
+    m_tray->setToolTip(QStringLiteral("NanoTranslator · 魔兽聊天翻译"));
+
+    auto *trayMenu = makeMenu(this);
+
+    auto *toggleAction = trayMenu->addAction(QStringLiteral("展开输入框"));
+    connect(toggleAction, &QAction::triggered, this, [this] {
+        show();
+        raise();
+        activateWindow();
+        toggleExpanded();
+        restartIdle();
+    });
+    connect(trayMenu, &QMenu::aboutToShow, this, [this, toggleAction] {
+        toggleAction->setText(m_expanded ? QStringLiteral("收起面板")
+                                         : QStringLiteral("展开输入框"));
+    });
+
+    trayMenu->addSeparator();
+    auto *settingsAction = trayMenu->addAction(QStringLiteral("设置…"));
+    connect(settingsAction, &QAction::triggered, this, [this] {
+        show();
+        raise();
+        openSettings();
+    });
+
+    trayMenu->addSeparator();
+    auto *quitAction = trayMenu->addAction(QStringLiteral("退出"));
+    connect(quitAction, &QAction::triggered, qApp, &QApplication::quit);
+
+    m_tray->setContextMenu(trayMenu);
+
+    connect(m_tray, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+                if (reason != QSystemTrayIcon::Trigger && reason != QSystemTrayIcon::DoubleClick)
+                    return;
+                show();
+                raise();
+                activateWindow();
+                if (!m_expanded)
+                    expand();
+                else
+                    m_input->setFocus(Qt::OtherFocusReason);
+                restartIdle();
+            });
+
+    m_tray->show();
 }
 
 void DotWindow::buildUi()
@@ -248,6 +434,13 @@ void DotWindow::buildUi()
     connect(m_input, &QTextEdit::textChanged, this, &DotWindow::onTextChanged);
     m_contentLayout->addWidget(m_input);
 
+    // 输入框和译文之间的白色分隔线（只有出现译文时才显示）。
+    m_divider = new QFrame(m_content);
+    m_divider->setFixedHeight(kDividerHeight);
+    m_divider->setStyleSheet(QStringLiteral("background-color: rgba(255, 255, 255, 72); border: none;"));
+    m_divider->setVisible(false);
+    m_contentLayout->addWidget(m_divider);
+
     m_output = new QTextEdit(m_content);
     m_output->setReadOnly(true);
     m_output->setFrameShape(QFrame::NoFrame);
@@ -264,6 +457,7 @@ void DotWindow::buildUi()
         QAction *copyAction = menu->addAction(QStringLiteral("复制译文"));
         connect(copyAction, &QAction::triggered, this, [this] {
             QGuiApplication::clipboard()->setText(m_output->toPlainText());
+            m_copyButton->flashCopied();
         });
         menu->addSeparator();
         QAction *selectAllAction = menu->addAction(QStringLiteral("全选"));
@@ -273,8 +467,25 @@ void DotWindow::buildUi()
     });
     m_contentLayout->addWidget(m_output);
 
+    // 译文右下角的圆形「复制」按钮。挂在面板容器上（而不是 QTextEdit 内部），
+    // 避免 QTextEdit 的 viewport 抢走鼠标事件；位置在 positionCopyButton() 里算。
+    m_copyButton = new CopyButton(m_content);
+    m_copyButton->setVisible(false);
+    connect(m_copyButton, &QAbstractButton::clicked, this, &DotWindow::copyOutput);
+
     m_content->setVisible(false);
     updateDirection(QString());
+
+    // 任何输入/点击/滚动/键盘操作都算“有动作”，重置 5 秒空闲收起计时。
+    m_input->installEventFilter(this);
+    m_input->viewport()->installEventFilter(this);
+    m_input->viewport()->setMouseTracking(true);
+    m_output->installEventFilter(this);
+    m_output->viewport()->installEventFilter(this);
+    m_output->viewport()->setMouseTracking(true);
+    m_content->installEventFilter(this);
+    m_content->setMouseTracking(true);
+    setMouseTracking(true);
 }
 
 void DotWindow::paintEvent(QPaintEvent *)
@@ -335,18 +546,21 @@ void DotWindow::updateMask()
 void DotWindow::resizeEvent(QResizeEvent *event)
 {
     updateMask();
+    positionCopyButton();
     QWidget::resizeEvent(event);
 }
 
 void DotWindow::showEvent(QShowEvent *event)
 {
     updateMask();
+    positionCopyButton();
     QWidget::showEvent(event);
 }
 
 void DotWindow::enterEvent(QEnterEvent *event)
 {
     m_hover = true;
+    touchIdle();
     update();
     QWidget::enterEvent(event);
 }
@@ -426,13 +640,18 @@ void DotWindow::relayout(bool animate)
     int outputHeight = 0;
     if (m_outputVisible) {
         m_output->setFixedWidth(inner);
-        outputHeight = documentHeight(m_output, textWidth, 20, kMaxOutputHeight);
+        outputHeight = documentHeight(m_output, textWidth, kMinOutputHeight, kMaxOutputHeight);
         m_output->setFixedHeight(outputHeight);
     }
     m_output->setVisible(m_outputVisible);
+    m_divider->setVisible(m_outputVisible);
+    m_copyButton->setVisible(m_outputVisible);
 
     const int height = kTopPadding + kHeadHeight + 6 + inputHeight
-                       + (m_outputVisible ? 6 + outputHeight : 0) + kPadding;
+                       + (m_outputVisible ? 6 + kDividerHeight + 6 + outputHeight : 0) + kPadding;
+
+    m_contentLayout->activate(); // 先让布局把子控件摆好，复制按钮才能对上输出区
+    positionCopyButton();
 
     const QRect target(clampOrigin(m_dotPos, QSize(width, height)), QSize(width, height));
     if (target == m_lastTarget)
@@ -445,6 +664,48 @@ void DotWindow::relayout(bool animate)
         setGeometry(target);
 }
 
+void DotWindow::positionCopyButton()
+{
+    if (!m_copyButton || !m_output)
+        return;
+
+    const QRect area = m_output->geometry(); // 相对 m_content
+    const int scrollBarWidth = m_output->verticalScrollBar()->isVisible()
+                                   ? m_output->verticalScrollBar()->width()
+                                   : 0;
+    const int x = area.right() - m_copyButton->width() - 3 - scrollBarWidth;
+    const int y = area.bottom() - m_copyButton->height() - 3;
+    m_copyButton->move(qMax(0, x), qMax(0, y));
+    m_copyButton->raise();
+}
+
+void DotWindow::copyOutput()
+{
+    const QString text = m_output->toPlainText().trimmed();
+    if (text.isEmpty())
+        return;
+    QGuiApplication::clipboard()->setText(text);
+    m_copyButton->flashCopied();
+    restartIdle();
+}
+
+void DotWindow::touchIdle()
+{
+    if (m_expanded)
+        m_idleTimer.start();
+}
+
+void DotWindow::restartIdle()
+{
+    if (m_expanded)
+        m_idleTimer.start();
+}
+
+void DotWindow::stopIdle()
+{
+    m_idleTimer.stop();
+}
+
 void DotWindow::expand()
 {
     if (m_expanded)
@@ -453,6 +714,7 @@ void DotWindow::expand()
     m_lastTarget = QRect();
     m_content->setVisible(true);
     relayout(true);
+    restartIdle();
     QTimer::singleShot(200, this, [this] {
         if (m_expanded)
             m_input->setFocus(Qt::OtherFocusReason);
@@ -464,6 +726,7 @@ void DotWindow::collapse()
     if (!m_expanded)
         return;
     m_expanded = false;
+    stopIdle();
     m_lastTarget = QRect();
     m_content->setVisible(false);
     animateGeometry(QRect(clampOrigin(m_dotPos, QSize(kDotSize, kDotSize)), QSize(kDotSize, kDotSize)));
@@ -494,6 +757,7 @@ void DotWindow::onTextChanged()
 {
     const QString text = m_input->toPlainText();
     updateDirection(text);
+    touchIdle();
 
     if (text.trimmed().isEmpty()) {
         m_lastTranslated.clear();
@@ -538,6 +802,7 @@ void DotWindow::requestTranslate()
     m_inflightText = text;
     setOutput(QStringLiteral("翻译中…"), OutputKind::Busy);
     m_pendingId = m_translator->translate(text, m_cfg);
+    restartIdle();
 }
 
 void DotWindow::onTranslated(int requestId, const QString &text, const QString &error)
@@ -546,6 +811,7 @@ void DotWindow::onTranslated(int requestId, const QString &text, const QString &
         return;
     m_pendingId = 0;
     m_inflightText.clear();
+    touchIdle();
 
     if (!error.isEmpty()) {
         setOutput(error, OutputKind::Error);
@@ -557,9 +823,12 @@ void DotWindow::onTranslated(int requestId, const QString &text, const QString &
 
 void DotWindow::openSettings()
 {
+    stopIdle();
     SettingsDialog dialog(m_cfg, this);
-    if (dialog.exec() != QDialog::Accepted)
+    if (dialog.exec() != QDialog::Accepted) {
+        restartIdle();
         return;
+    }
 
     m_cfg.apiKey = dialog.apiKey();
     m_cfg.baseUrl = dialog.baseUrl();
@@ -567,6 +836,7 @@ void DotWindow::openSettings()
     m_cfg.systemPrompt = dialog.systemPrompt();
     m_cfg.save();
     flashSaved();
+    restartIdle();
 }
 
 void DotWindow::flashSaved()
@@ -588,6 +858,7 @@ void DotWindow::savePosition()
 
 void DotWindow::mousePressEvent(QMouseEvent *event)
 {
+    touchIdle();
     if (event->button() == Qt::LeftButton) {
         m_pressed = true;
         m_dragged = false;
@@ -601,6 +872,7 @@ void DotWindow::mousePressEvent(QMouseEvent *event)
 
 void DotWindow::mouseMoveEvent(QMouseEvent *event)
 {
+    touchIdle();
     if (!m_pressed) {
         QWidget::mouseMoveEvent(event);
         return;
@@ -618,6 +890,7 @@ void DotWindow::mouseMoveEvent(QMouseEvent *event)
 
 void DotWindow::mouseReleaseEvent(QMouseEvent *event)
 {
+    touchIdle();
     if (event->button() == Qt::LeftButton) {
         const bool dragged = m_dragged;
         m_pressed = false;
@@ -675,4 +948,22 @@ void DotWindow::contextMenuEvent(QContextMenuEvent *event)
 
     menu->exec(event->globalPos());
     menu->deleteLater();
+    restartIdle();
+}
+
+bool DotWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    switch (event->type()) {
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::Wheel:
+    case QEvent::KeyPress:
+    case QEvent::FocusIn:
+        touchIdle();
+        break;
+    default:
+        break;
+    }
+    return QWidget::eventFilter(watched, event);
 }

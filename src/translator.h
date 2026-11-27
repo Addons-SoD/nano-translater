@@ -24,6 +24,9 @@ signals:
     void finished(int requestId, const QString &translation, const QString &error);
 
 private:
+    // 没有配置 API Key 时的免费兜底（MyMemory，无需 Key）。
+    int translateWithFreeService(const QString &text);
+
     QNetworkAccessManager *m_manager;
     int m_sequence = 0;
 };

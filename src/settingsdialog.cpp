@@ -86,7 +86,9 @@ SettingsDialog::SettingsDialog(const AppConfig &cfg, QWidget *parent)
     title->setObjectName(QStringLiteral("title"));
     layout->addWidget(title);
 
-    auto *hint = new QLabel(QStringLiteral("配置只保存在本机：%1").arg(AppConfig::filePath()), this);
+    auto *hint = new QLabel(QStringLiteral("配置只保存在本机：%1\n不填 API Key 时自动使用免费的 MyMemory 翻译（无需 Key，适合短句）。")
+                                .arg(AppConfig::filePath()),
+                            this);
     hint->setObjectName(QStringLiteral("hint"));
     hint->setWordWrap(true);
     hint->setTextInteractionFlags(Qt::TextSelectableByMouse);

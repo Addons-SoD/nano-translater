@@ -8,7 +8,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
-#include <QTimer>
 #include <QUrl>
 
 namespace {
@@ -77,13 +76,13 @@ bool Translator::looksChinese(const QString &text)
 
 int Translator::translate(const QString &text, const AppConfig &cfg)
 {
-    const int requestId = ++m_sequence;
     const QString key = cfg.effectiveApiKey();
     if (key.isEmpty()) {
-        const QString error = QStringLiteral("还没有配置 API Key —— 右键小蓝点 →「设置 API Key」");
-        QTimer::singleShot(0, this, [this, requestId, error] { emit finished(requestId, QString(), error); });
-        return requestId;
+        // 没有配置 DeepSeek Key：退回免费的 MyMemory 翻译，保证开箱即用。
+        return translateWithFreeService(text);
     }
+
+    const int requestId = ++m_sequence;
 
     QString url = cfg.baseUrl.trimmed();
     if (url.isEmpty())
@@ -150,6 +149,61 @@ int Translator::translate(const QString &text, const AppConfig &cfg)
             return;
         }
         emit finished(requestId, content, QString());
+    });
+
+    return requestId;
+}
+
+// 没有 DeepSeek Key 时走的免费通道：MyMemory 免费翻译 API。
+//
+// 为什么不是 Google / Bing：
+//   - translate.googleapis.com 在大陆网络直连不可达；
+//   - Bing 的网页翻译接口（ttranslatev3）对非浏览器请求返回挑战页，无法稳定调用；
+//     Bing 官方 Cognitive Services 需要 Azure 订阅 Key。
+// MyMemory 无需 Key、国内可直连，单次请求上限 500 字节，这里按 480 字符截断。
+int Translator::translateWithFreeService(const QString &text)
+{
+    const int requestId = ++m_sequence;
+    const bool chinese = looksChinese(text);
+    const QString langPair = chinese ? QStringLiteral("zh-CN|en") : QStringLiteral("en|zh-CN");
+    const QString url = QStringLiteral("https://api.mymemory.translated.net/get?q=%1&langpair=%2")
+                            .arg(QString::fromUtf8(QUrl::toPercentEncoding(text.left(480))),
+                                 QString::fromUtf8(QUrl::toPercentEncoding(langPair)));
+
+    QNetworkRequest request{QUrl(url)};
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"));
+    request.setTransferTimeout(15000);
+
+    QNetworkReply *reply = m_manager->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, requestId] {
+        reply->deleteLater();
+
+        if (reply->error() != QNetworkReply::NoError) {
+            emit finished(requestId, QString(),
+                          QStringLiteral("没有配置 API Key，免费翻译服务也连不上：")
+                              + reply->errorString().left(80));
+            return;
+        }
+
+        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+        const int status = root.value(QStringLiteral("responseStatus")).toInt();
+        if (status != 200) {
+            QString detail = root.value(QStringLiteral("responseDetails")).toString();
+            if (detail.isEmpty())
+                detail = QStringLiteral("状态码 %1").arg(status);
+            emit finished(requestId, QString(),
+                          QStringLiteral("免费翻译服务返回错误：") + detail.left(120));
+            return;
+        }
+
+        QString result = tidyTranslation(root.value(QStringLiteral("responseData")).toObject()
+                                             .value(QStringLiteral("translatedText")).toString());
+        if (result.isEmpty()) {
+            emit finished(requestId, QString(), QStringLiteral("免费翻译服务没有返回译文"));
+            return;
+        }
+        emit finished(requestId, result, QString());
     });
 
     return requestId;
