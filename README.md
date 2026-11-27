@@ -23,8 +23,9 @@ nano-translater/
 │  ├─ app.ico                # 程序图标（scripts/make_icon.ps1 生成）
 │  └─ app.rc                 # Windows 资源：图标 + 版本信息
 ├─ scripts/
-│  ├─ build.ps1              # 编译 exe（-Deploy 收集 Qt 运行时到 dist\）
+│  ├─ build.ps1              # 编译 exe（-Deploy 输出 dist\ 或 release\）
 │  ├─ build_qt.ps1           # 从 imported/qt 源码编译 Qt（-Static 可得静态库）
+│  ├─ fetch_qt_source.ps1    # 用官方源码包填充 imported/qt（GitHub 不可达时）
 │  └─ make_icon.ps1          # 生成 app.ico
 └─ src/
    ├─ main.cpp
@@ -34,6 +35,11 @@ nano-translater/
    └─ appconfig.*            # 配置读写（%APPDATA%\NanoTranslator\config.ini）
 ```
 
+构建产物（均被 .gitignore 忽略）：
+
+- `dist\`：动态 Qt 版，exe + Qt DLL；
+- `release\`：静态 Qt 版，单个 `NanoTranslator.exe`（约 17.5 MB）。
+
 ## 依赖
 
 - Windows 10/11 x64
@@ -41,11 +47,14 @@ nano-translater/
 - MSVC 2019/2022（含 C++ 桌面工作负载）
 - Qt 6.5+（`Core`、`Gui`、`Widgets`、`Network`）
 
-`imported/qt` 只包含上面四个模块所需的 `qtbase` 源码，初始化：
+`imported/qt` 只包含上面四个模块所需的 `qtbase` 源码，两种初始化方式：
 
 ```powershell
-git submodule update --init --depth 1
+git submodule update --init --depth 1     # 标准方式（需要能访问 github.com）
+.\scripts\fetch_qt_source.ps1             # 网络受限时：下载官方源码包（tuna 镜像）
 ```
+
+两种方式得到的都是 qtbase 6.8.0 源码；仓库里始终以 submodule 记录该目录。
 
 ## 构建
 
@@ -60,15 +69,26 @@ git submodule update --init --depth 1
 - `build\Release\NanoTranslator.exe` —— 程序本体（约 200 KB）；
 - `dist\` —— 加上 Qt 运行时 DLL 与插件后可直接双击运行（约 23 MB）。
 
-### 方式二：用项目内 vendored 的 Qt 源码
+### 方式二：用项目内 vendored 的 Qt 源码（产出单个 exe）
 
 ```powershell
-git submodule update --init --depth 1
-.\scripts\build_qt.ps1 -Static         # 编译静态 Qt，安装到 imported\qt-install
-.\scripts\build.ps1                    # 自动使用 imported\qt-install
+.\scripts\fetch_qt_source.ps1          # 或 git submodule update --init --depth 1
+.\scripts\build_qt.ps1 -Static         # 编译静态 Qt，安装到 imported\qt-install（约 20 分钟）
+.\scripts\build.ps1 -Deploy            # 自动检测静态 Qt，产出 release\NanoTranslator.exe
 ```
 
-静态构建后 `NanoTranslator.exe` 不再需要任何 Qt DLL，即为**真正的单个 exe**。
+最终产物是 `release\NanoTranslator.exe`（约 17.5 MB），**不需要任何 Qt DLL**，
+只依赖系统 DLL（d3d9/d3d11/dxgi/DWrite/UxTheme 等）和 VC++ 运行时
+（`MSVCP140.dll`、`VCRUNTIME140.dll`，即常见的 VCRedist，绝大多数机器已有）。
+
+`build.ps1` 会检查 `imported\qt-install\bin\Qt6Core.dll` 是否存在来判断 Qt 是静态还是动态，
+静态时自动切换到 Ninja 构建（VS 生成器无法配置 Qt 的源码树）。
+
+从源码编译 Qt 需要：
+
+- Ninja：`python -m pip install ninja`
+- Perl：Git for Windows 自带的 `C:\Program Files\Git\usr\bin\perl.exe` 即可
+- 脚本会自动调用 `vcvars64.bat` 并把 Ninja 加入 PATH
 
 ### 手动 CMake
 

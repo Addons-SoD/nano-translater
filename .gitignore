@@ -1,11 +1,17 @@
 # 构建产物
 /build/
+/build-static/
 /dist/
+/release/
 /out/
 
-# 项目内 vendored Qt 的构建/安装树（源码本身在 imported/qt，由 submodule 提供）
+# 项目内 vendored Qt 的构建/安装树，以及临时下载的源码包
+# （源码本身在 imported/qt，由 submodule 记录，或用 scripts/fetch_qt_source.ps1 获取）
 /imported/qt-build/
 /imported/qt-install/
+/imported/qt-src-*
+/imported/qt-src-tmp/
+/imported/qt-build.log
 
 # IDE / 本地配置
 .vs/
