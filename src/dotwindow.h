@@ -85,6 +85,9 @@ public:
     // 打开「关于」窗口（右键菜单与 --about 命令行都会用）。
     void showAbout();
 
+    // 把浮标叫到前面并展开（托盘单击、第二个实例启动时用）。
+    void bringToFront();
+
     enum class OutputKind { Normal, Busy, Error };
 
 protected:

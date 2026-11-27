@@ -344,14 +344,7 @@ void DotWindow::setupTray()
             [this](QSystemTrayIcon::ActivationReason reason) {
                 if (reason != QSystemTrayIcon::Trigger && reason != QSystemTrayIcon::DoubleClick)
                     return;
-                show();
-                raise();
-                activateWindow();
-                if (!m_expanded)
-                    expand();
-                else
-                    m_input->setFocus(Qt::OtherFocusReason);
-                restartIdle();
+                bringToFront();
             });
 
     m_tray->show();
@@ -861,6 +854,19 @@ void DotWindow::showAbout()
     stopIdle();
     AboutDialog dialog(this);
     dialog.exec();
+    restartIdle();
+}
+
+// 把已经运行的浮标叫到前面：托盘单击、以及第二个实例启动时都用它。
+void DotWindow::bringToFront()
+{
+    show();
+    raise();
+    activateWindow();
+    if (!m_expanded)
+        expand();
+    else
+        m_input->setFocus(Qt::OtherFocusReason);
     restartIdle();
 }
 
